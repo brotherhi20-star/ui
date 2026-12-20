@@ -1213,24 +1213,26 @@ function Library:Window(o)
 		end
 	end)
 
+	-- Streamable only decides how the window starts: saved ON in the autoload =
+	-- the window loads closed (no pop-up, no "menu loaded" notify). Flipping the
+	-- toggle mid-session just changes the saved preference for the next load.
+	local StartHidden = Streaming
+
 	local Gui = New("ScreenGui", { Name = "Paw", ResetOnSpawn = false, IgnoreGuiInset = true,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999, Enabled = not Streaming })
-	-- Tag: the lib only ever finds/destroys/hides ScreenGuis carrying this.
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999 })
+	-- Tag: the lib only ever finds/destroys ScreenGuis carrying this.
 	Gui:SetAttribute("PawLib", true)
 
-	-- Streamable: the whole lib ScreenGui (window, menu button, notifications,
-	-- keybind list, watermark) is disabled. Touches nothing outside this Gui.
-	local function ApplyStreaming(v)
-		Streaming = (v == true)
-		if Streaming then pcall(ClosePopup) end
-		Gui.Enabled = not Streaming
+	local function ToggleWindow()
+		Root.Visible = not Root.Visible
+		if not Root.Visible then ClosePopup() end
 	end
 	local okp = pcall(function() Gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
 	if not okp or not Gui.Parent then Gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui") end
 
 	Root = New("Frame", { Name = "Window", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromOffset(DESIGN_W, DESIGN_H), BackgroundColor3 = WHITE, BackgroundTransparency = 0.04,
-		BorderSizePixel = 0, ZIndex = 1 }, Gui)
+		BorderSizePixel = 0, ZIndex = 1, Visible = not StartHidden }, Gui)
 	Corner(Root, 18)
 	Grad(Root, Color3.fromRGB(72, 62, 74), Color3.fromRGB(36, 30, 40), 55, Color3.fromRGB(48, 42, 51))
 	Grad(Stroke(Root, WHITE, 1.5, 0.15), Color3.fromRGB(120, 98, 118), Color3.fromRGB(58, 50, 62), 45)
@@ -1261,19 +1263,9 @@ function Library:Window(o)
 			return
 		end
 		if gp or inp.UserInputType ~= Enum.UserInputType.Keyboard then return end
-		if StreamKey and inp.KeyCode == StreamKey then
-			-- flip through the toggle when it exists so its checkbox stays in sync
-			if type(StreamFlag) == "string" and Config[StreamFlag] and Config[StreamFlag].kind == "toggle" then
-				SetEnabled(StreamFlag, not Streaming)
-			else
-				ApplyStreaming(not Streaming)
-			end
-			return
-		end
-		if inp.KeyCode == MenuKey then
-			if not Gui.Enabled then return end
-			Root.Visible = not Root.Visible
-			if not Root.Visible then ClosePopup() end
+		-- StreamableKey opens/closes the window, same as the menu key
+		if (StreamKey and inp.KeyCode == StreamKey) or inp.KeyCode == MenuKey then
+			ToggleWindow()
 			return
 		end
 		for k, c in pairs(Config) do
@@ -1667,7 +1659,7 @@ function Library:Window(o)
 	function WindowObj:IsVisible() return Root.Visible end
 	function WindowObj:SetMenuKey(k) if typeof(k) == "EnumItem" then MenuKey = k end end
 
-	function WindowObj:SetStreamable(v) ApplyStreaming(v) end
+	function WindowObj:SetStreamable(v) Streaming = (v == true) end
 	function WindowObj:IsStreamable() return Streaming end
 
 	-- Floating menu button only; the window and menu key are untouched.
@@ -1921,7 +1913,7 @@ function Library:Window(o)
 	end
 
 	task.delay(0.6, function()
-		if Streaming then return end
+		if StartHidden then return end
 		Notify("menu loaded", "press " .. KeyName(MenuKey) .. " to open or close the menu", Logo, 5)
 	end)
 

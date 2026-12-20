@@ -174,6 +174,9 @@ local Root, Scale, Popup, Blocker, Drop, DropBlocker, Listening, ActiveDrag, Not
 local MenuKey = Enum.KeyCode.Insert
 local AllScrollers = {}
 local Config, Callbacks, Registry, Refreshers = {}, {}, {}, {}
+-- Lib-owned reactions to specific toggle flags (Streamable Mode, Hide Menu
+-- Button). Run synchronously inside SetEnabled so they apply instantly.
+local FlagHooks = {}
 local Presets = {
 	Color3.fromRGB(255, 205, 245), Color3.fromRGB(255, 120, 120), Color3.fromRGB(255, 185, 110),
 	Color3.fromRGB(255, 235, 130), Color3.fromRGB(140, 235, 150), Color3.fromRGB(120, 220, 255),
@@ -210,6 +213,8 @@ local function SetEnabled(key, v)
 			if r[i][1].Parent == nil then table.remove(r, i) else r[i][2](v) end
 		end
 	end
+	local hook = FlagHooks[key]
+	if hook then pcall(hook, v) end
 	Call(key, v)
 end
 
@@ -1097,6 +1102,7 @@ function SectionMT:Toggle(o)
 	end
 	self.Y += 44.5
 	self.Panel.Size = UDim2.fromOffset(412, self.Y + 10)
+	if o.Default and FlagHooks[key] then pcall(FlagHooks[key], true) end
 	if o.Default and o.Callback then task.defer(o.Callback, true) end
 	return {
 		Get = function() return c.enabled end,
@@ -1192,17 +1198,33 @@ function Library:Window(o)
 		end)
 		return ok and on == true
 	end
-	local Streaming    = AutoloadToggleOn(o.StreamableFlag)
-	local ButtonHidden = (o.ShowToggleButton == false) or AutoloadToggleOn(o.HideButtonFlag)
+	-- Any Toggle whose Flag matches these is handled by the lib itself; the
+	-- script just adds the Toggle (no Callback needed). Pass false to opt out.
+	local StreamFlag = (o.StreamableFlag == nil) and "streamable_mode" or o.StreamableFlag
+	local HideBtnFlag = (o.HideButtonFlag == nil) and "hide_menu_button" or o.HideButtonFlag
+	local StreamKey = typeof(o.StreamableKey) == "EnumItem" and o.StreamableKey or nil
+	local Streaming    = AutoloadToggleOn(StreamFlag)
+	local ButtonHidden = (o.ShowToggleButton == false) or AutoloadToggleOn(HideBtnFlag)
 
 	pcall(function()
 		local host = (gethui and gethui()) or game:GetService("CoreGui")
-		local old = host:FindFirstChild("Paw")
-		if old then old:Destroy() end
+		for _, old in ipairs(host:GetChildren()) do
+			if old:IsA("ScreenGui") and old:GetAttribute("PawLib") == true then old:Destroy() end
+		end
 	end)
 
 	local Gui = New("ScreenGui", { Name = "Paw", ResetOnSpawn = false, IgnoreGuiInset = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999, Enabled = not Streaming })
+	-- Tag: the lib only ever finds/destroys/hides ScreenGuis carrying this.
+	Gui:SetAttribute("PawLib", true)
+
+	-- Streamable: the whole lib ScreenGui (window, menu button, notifications,
+	-- keybind list, watermark) is disabled. Touches nothing outside this Gui.
+	local function ApplyStreaming(v)
+		Streaming = (v == true)
+		if Streaming then pcall(ClosePopup) end
+		Gui.Enabled = not Streaming
+	end
 	local okp = pcall(function() Gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
 	if not okp or not Gui.Parent then Gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui") end
 
@@ -1239,6 +1261,15 @@ function Library:Window(o)
 			return
 		end
 		if gp or inp.UserInputType ~= Enum.UserInputType.Keyboard then return end
+		if StreamKey and inp.KeyCode == StreamKey then
+			-- flip through the toggle when it exists so its checkbox stays in sync
+			if type(StreamFlag) == "string" and Config[StreamFlag] and Config[StreamFlag].kind == "toggle" then
+				SetEnabled(StreamFlag, not Streaming)
+			else
+				ApplyStreaming(not Streaming)
+			end
+			return
+		end
 		if inp.KeyCode == MenuKey then
 			if not Gui.Enabled then return end
 			Root.Visible = not Root.Visible
@@ -1636,13 +1667,7 @@ function Library:Window(o)
 	function WindowObj:IsVisible() return Root.Visible end
 	function WindowObj:SetMenuKey(k) if typeof(k) == "EnumItem" then MenuKey = k end end
 
-	-- Streamable: the whole ScreenGui (window, menu button, notifications,
-	-- keybind list, watermark) is disabled. Off = everything back as it was.
-	function WindowObj:SetStreamable(v)
-		Streaming = (v == true)
-		if Streaming then ClosePopup() end
-		Gui.Enabled = not Streaming
-	end
+	function WindowObj:SetStreamable(v) ApplyStreaming(v) end
 	function WindowObj:IsStreamable() return Streaming end
 
 	-- Floating menu button only; the window and menu key are untouched.
@@ -1651,6 +1676,13 @@ function Library:Window(o)
 		if WindowObj.ToggleButton then WindowObj.ToggleButton.Visible = not ButtonHidden end
 	end
 	function WindowObj:IsToggleButtonVisible() return not ButtonHidden end
+
+	if type(StreamFlag) == "string" then
+		FlagHooks[StreamFlag] = function(v) WindowObj:SetStreamable(v == true) end
+	end
+	if type(HideBtnFlag) == "string" then
+		FlagHooks[HideBtnFlag] = function(v) WindowObj:SetToggleButtonVisible(v ~= true) end
+	end
 	function WindowObj:Destroy() Gui:Destroy() end
 
 	local Slots = 0

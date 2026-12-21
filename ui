@@ -873,7 +873,8 @@ end
 local function Serialize()
 	local data = {}
 	for k, c in pairs(Config) do
-		if next(c.options) ~= nil or c.value ~= nil or c.bind or c.enabled then
+		-- toggles are always written, OFF included, so loading this config turns them off
+		if c.kind == "toggle" or next(c.options) ~= nil or c.value ~= nil or c.bind or c.enabled then
 			data[k] = { e = c.enabled, o = Enc(c.options), v = Enc(c.value), b = c.bind and c.bind.Name or nil }
 		end
 	end
@@ -905,6 +906,14 @@ local function ApplyConfig(tbl)
 				if c.kind == "toggle" then SetEnabled(k, s.e == true) end
 			end
 		end
+		-- Configs saved by the old lib left OFF toggles out entirely; a toggle
+		-- missing from the file was OFF when it was saved, so turn it off now.
+		local data = type(tbl.data) == "table" and tbl.data or {}
+		local turnOff = {}
+		for k, c in pairs(Config) do
+			if c.kind == "toggle" and c.enabled and type(data[k]) ~= "table" then table.insert(turnOff, k) end
+		end
+		for _, k in ipairs(turnOff) do SetEnabled(k, false) end
 		RefreshAll()
 	end)
 	return okA
@@ -1217,6 +1226,7 @@ function Library:Window(o)
 	-- the window loads closed (no pop-up, no "menu loaded" notify). Flipping the
 	-- toggle mid-session just changes the saved preference for the next load.
 	local StartHidden = Streaming
+	local LoadQuiet = false
 
 	local Gui = New("ScreenGui", { Name = "Paw", ResetOnSpawn = false, IgnoreGuiInset = true,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999 })
@@ -1234,6 +1244,15 @@ function Library:Window(o)
 		Size = UDim2.fromOffset(DESIGN_W, DESIGN_H), BackgroundColor3 = WHITE, BackgroundTransparency = 0.04,
 		BorderSizePixel = 0, ZIndex = 1, Visible = not StartHidden }, Gui)
 	Corner(Root, 18)
+	-- Started hidden: every notification (autoload, the script's own "loaded"
+	-- message, anything else) stays silent until the window is first opened.
+	LoadQuiet = StartHidden
+	if LoadQuiet then
+		local qc
+		qc = Root:GetPropertyChangedSignal("Visible"):Connect(function()
+			if Root.Visible then LoadQuiet = false; qc:Disconnect() end
+		end)
+	end
 	Grad(Root, Color3.fromRGB(72, 62, 74), Color3.fromRGB(36, 30, 40), 55, Color3.fromRGB(48, 42, 51))
 	Grad(Stroke(Root, WHITE, 1.5, 0.15), Color3.fromRGB(120, 98, 118), Color3.fromRGB(58, 50, 62), 45)
 	Scale = New("UIScale", {}, Root)
@@ -1367,6 +1386,7 @@ function Library:Window(o)
 		local info = tostring(n.Info or n.info or n.Content or n.content or "")
 		local icon = n.Icon or n.icon or "bell"
 		local dur = tonumber(n.Duration or n.duration) or 4
+		if LoadQuiet then return { Close = function() end } end
 
 		local textH = 0
 		if info ~= "" then

@@ -903,7 +903,15 @@ local function ApplyConfig(tbl)
 					if c.kind == "value" then Call(k, c.value) end
 				end
 				if s.b then c.bind = KeyFromName(s.b) elseif c.kind ~= "value" then c.bind = nil end
-				if c.kind == "toggle" then SetEnabled(k, s.e == true) end
+				if c.kind == "toggle" then
+					SetEnabled(k, s.e == true)
+				elseif c.kind == nil then
+					-- Control not built yet (the script was still building its UI when
+					-- the deferred autoload ran). Park the state; SectionMT:Toggle picks
+					-- it up and fires the callback when the toggle is created.
+					c.enabled = (s.e == true)
+					c.loaded = true
+				end
 			end
 		end
 		-- Configs saved by the old lib left OFF toggles out entirely; a toggle
@@ -1093,7 +1101,10 @@ function SectionMT:Toggle(o)
 	local c = Cfg(key)
 	c.kind = "toggle"
 	Callbacks[key] = o.Callback
-	if o.Default then c.enabled = true end
+	-- c.loaded = the autoload already ran and saved a state for this flag
+	-- before the toggle existed; that state wins over Default.
+	if o.Default and not c.loaded then c.enabled = true end
+	c.loaded = nil
 	local y = self.Y
 	local cy = y + 22.25
 	MakeCheck(self.Panel, o.Name, 19, cy, 30, 22, 62, 260, function() return c.enabled end,
@@ -1111,8 +1122,10 @@ function SectionMT:Toggle(o)
 	end
 	self.Y += 44.5
 	self.Panel.Size = UDim2.fromOffset(412, self.Y + 10)
-	if o.Default and FlagHooks[key] then pcall(FlagHooks[key], true) end
-	if o.Default and o.Callback then task.defer(o.Callback, true) end
+	-- ON at creation (Default, or an autoload that ran first): fire it now,
+	-- otherwise the feature shows ticked but never starts until re-toggled.
+	if c.enabled and FlagHooks[key] then pcall(FlagHooks[key], true) end
+	if c.enabled and o.Callback then task.defer(o.Callback, true) end
 	return {
 		Get = function() return c.enabled end,
 		Set = function(_, v) SetEnabled(key, v == true) end,
